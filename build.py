@@ -243,6 +243,33 @@ def week_start(iso):
     return (d - dt.timedelta(days=d.weekday())).isoformat()
 
 
+def add_past_posters(rows, feed):
+    """Give older scan finds (the page's "Past weeks" picker) a still image.
+
+    Steam's capsule URLs can't be guessed for newer apps, so each game's poster URL is
+    looked up once via appdetails and kept in the clip cache for later runs.
+    """
+    store = CACHE / "posters.json"
+    try:
+        known = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    in_feed = {id(r) for r in feed}
+    past = [r for r in rows if id(r) not in in_feed and r.get("app_id") and r.get("added")
+            and r.get("found_via") in FEED_SOURCES]
+    looked_up = 0
+    for r in past:
+        key = str(int(r["app_id"]))
+        if not known.get(key):
+            known[key] = steam_media(int(r["app_id"])).get("poster")
+            looked_up += 1
+            time.sleep(1.5)
+        r["poster"] = known.get(key)
+    CACHE.mkdir(exist_ok=True)
+    store.write_text(json.dumps(known), encoding="utf-8")
+    log(f"past weeks: {len(past)} games, {looked_up} new poster lookups")
+
+
 def build(rows, clips=True, source="notion"):
     today = dt.datetime.now(dt.timezone.utc).date()
     if SITE.exists():
@@ -273,6 +300,9 @@ def build(rows, clips=True, source="notion"):
                 r["clip"] = f"clips/{clip.name}"
                 used.add(clip.name)
         time.sleep(1.5)  # stay well under Steam's store API rate limit
+
+    if clips:
+        add_past_posters(rows, feed)
 
     if CACHE.exists():  # keep the cache to what the feed still shows
         for f in CACHE.glob("*.mp4"):
