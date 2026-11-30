@@ -64,6 +64,11 @@ h1 { font-size: 20px; letter-spacing: -.01em; margin: 0; }
 }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .chip .n { color: inherit; opacity: .6; margin-left: 4px; font-variant-numeric: tabular-nums; }
+select.chip { -webkit-appearance: none; padding-right: 28px; max-width: 100%;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 14px center, right 9px center; background-size: 5px 5px; background-repeat: no-repeat; }
+select.chip.on { background-color: var(--ink); color: var(--bg); border-color: var(--ink); }
+select.chip option { color: var(--ink); background: var(--surface); }
 .sep { width: 1px; align-self: stretch; background: var(--line); }
 
 /* feed cards */
@@ -325,7 +330,14 @@ td .tags { margin-top: 6px; }
   const day = (iso) => new Date(iso + (iso.length === 10 ? 'T00:00:00Z' : '')).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
   // header
-  const feedRows = rows.filter(r => r.week);
+  // The build marks the last FEED_DAYS of scan finds with `week` (and cuts clips for them).
+  // Older scan finds stay reachable through the "Past weeks" picker, grouped here by their Added date.
+  const FEED_SOURCES = ['Weekly scan', 'Trend sweep'];
+  const weekOf = (iso) => { const d = new Date(iso.slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d.toISOString().slice(0, 10); };
+  const recentWeeks = new Set(rows.filter(r => r.week).map(r => r.week));
+  const allFeedRows = rows.filter(r => r.week || (FEED_SOURCES.includes(r.found_via) && r.added));
+  allFeedRows.forEach(r => { if (!r.week) r.week = weekOf(r.added); });
+  const feedRows = allFeedRows.filter(r => recentWeeks.has(r.week));
   $('notionLink').href = D.notion;
   $('feedCount').textContent = feedRows.length;
   $('libCount').textContent = rows.length;
@@ -348,18 +360,31 @@ td .tags { margin-top: 6px; }
   for (const [k, b] of Object.entries(tabs)) b.onclick = () => show(k);
 
   // ---------------- feed
-  const weeks = [...new Set(feedRows.map(r => r.week))].sort().reverse();
-  let week = weeks[0], type = '';
-  const weekLabel = (w) => {
-    const inWeek = feedRows.filter(r => r.week === w);
-    return inWeek.every(r => r.found_via === 'Trend sweep') ? `Starting set · ${day(w)}` : `Week of ${day(w)}`;
+  const weeks = [...recentWeeks].sort().reverse();
+  const pastWeeks = [...new Set(allFeedRows.map(r => r.week))].filter(w => !recentWeeks.has(w)).sort().reverse();
+  let week = weeks[0] || pastWeeks[0], type = '';
+  const dayYear = (iso) => new Date(iso + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const weekLabel = (w, withYear) => {
+    const inWeek = allFeedRows.filter(r => r.week === w);
+    const d = withYear ? dayYear(w) : day(w);
+    return inWeek.every(r => r.found_via === 'Trend sweep') ? `Starting set · ${d}` : `Week of ${d}`;
   };
   const chip = (label, n, pressed, onClick) => {
     const b = el('button', { class: 'chip', type: 'button', 'aria-pressed': pressed }, label, n != null ? el('span', { class: 'n', text: n }) : null);
     b.onclick = onClick; return b;
   };
+  const pastPicker = () => {
+    if (!pastWeeks.length) return null;
+    const onPast = pastWeeks.includes(week);
+    const s = el('select', { class: 'chip' + (onPast ? ' on' : ''), 'aria-label': 'Past weeks' },
+      el('option', { value: '', text: 'Past weeks' }),
+      pastWeeks.map(w => el('option', { value: w, text: `${weekLabel(w, true)} · ${allFeedRows.filter(r => r.week === w).length}` })));
+    s.value = onPast ? week : '';
+    s.onchange = () => { if (s.value) { week = s.value; type = ''; renderFeed(); } };
+    return s;
+  };
   const renderWeekChips = () => {
-    $('weekChips').replaceChildren(...weeks.map(w => chip(weekLabel(w), feedRows.filter(r => r.week === w).length, w === week, () => { week = w; type = ''; renderFeed(); })));
+    $('weekChips').replaceChildren(...weeks.map(w => chip(weekLabel(w), feedRows.filter(r => r.week === w).length, w === week, () => { week = w; type = ''; renderFeed(); })), pastPicker() || []);
   };
   const renderTypeChips = (inWeek) => {
     const types = Object.keys(TYPE_COLOR).filter(t => inWeek.some(r => r.type === t));
@@ -376,13 +401,19 @@ td .tags { margin-top: 6px; }
     let media;
     if (r.clip) media = el('video', { muted: '', loop: '', playsinline: '', preload: 'none', poster: r.poster, 'aria-label': `${r.game} gameplay loop`, src: r.clip });
     else if (r.poster) media = el('img', { src: r.poster, alt: '', loading: 'lazy' });
+    else if (r.app_id && !recentWeeks.has(r.week)) {  // past weeks: Steam capsule art, letter tile if it fails
+      const tries = [`https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${r.app_id}/header.jpg`,
+                     `https://cdn.akamai.steamstatic.com/steam/apps/${r.app_id}/header.jpg`];
+      media = el('img', { src: tries.shift(), alt: '', loading: 'lazy' });
+      media.onerror = () => { if (tries.length) media.src = tries.shift(); else { media.parentElement?.querySelector('.still')?.remove(); media.replaceWith(el('div', { class: 'ph', style: `--c:${c}`, text: (r.game || '?').trim().charAt(0) })); } };
+    }
     else media = el('div', { class: 'ph', style: `--c:${c}`, text: (r.game || '?').trim().charAt(0) });
     const badges = el('div', { class: 'badges' },
       el('span', { class: 'badge', style: `background:${c}`, text: r.type }),
       r.traction === 'Hot' ? el('span', { class: 'badge hot', text: `Hot ${gainText(r.weekly_gain)}` }) : null);
     const meta = [(r.publisher || []).join(', '), r.status, r.release].filter(Boolean).join(' · ');
     return el('article', { class: 'card', style: `--c:${c}` },
-      el('div', { class: 'media' }, media, badges, !r.clip && r.poster ? el('span', { class: 'still', text: 'Still' }) : null),
+      el('div', { class: 'media' }, media, badges, !r.clip && media.tagName === 'IMG' ? el('span', { class: 'still', text: 'Still' }) : null),
       el('div', { class: 'body' },
         el('h3', {}, el('a', { href: r.steam, target: '_blank', rel: 'noopener', text: r.game }), r.starred ? el('span', { class: 'star', title: 'Starred', text: '★' }) : null),
         el('p', { class: 'meta', text: meta }),
@@ -394,7 +425,7 @@ td .tags { margin-top: 6px; }
           links(r))));
   };
   const renderFeed = () => {
-    const inWeek = feedRows.filter(r => r.week === week);
+    const inWeek = allFeedRows.filter(r => r.week === week);
     renderWeekChips(); renderTypeChips(inWeek);
     const list = inWeek.filter(r => !type || r.type === type)
       .sort((a, b) => (TRACTION_ORDER[b.traction] - TRACTION_ORDER[a.traction]) || ((b.followers || 0) - (a.followers || 0)));
