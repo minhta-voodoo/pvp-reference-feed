@@ -12,7 +12,7 @@ Notion stays the source of truth. Star, edit and add games there; this page is r
 
 Every Monday at 05:00 UTC (12:00 Vietnam) the workflow:
 
-1. reads the rows. It uses the Notion API if a `NOTION_TOKEN` secret is set, and otherwise the `data.json` snapshot in this repo;
+1. reads the rows. It uses the Notion API if a `NOTION_TOKEN` secret is set, and otherwise the `data.json` snapshot. The Monday scan uploads a fresh snapshot (`data-YYYY-MM-DD.json`) to the "PvP Reference Feed data" Drive folder, and `fetch_data.py` swaps the newest one in before the build. If that file is missing or looks wrong, the committed `data.json` is used;
 2. fetches each recent addition's trailer from Steam and cuts a short loop with ffmpeg;
 3. rebuilds `index.html` and deploys it to GitHub Pages.
 
