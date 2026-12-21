@@ -35,6 +35,11 @@ jobs:
       - name: Ensure ffmpeg
         run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
 
+      - name: Pull the scan's latest data.json from Drive
+        env:
+          DATA_FOLDER_ID: 18mJiaxHAIln36d5zPBpaGLde7ORv7pLh   # "PvP Reference Feed data" (anyone with the link can view)
+        run: python3 fetch_data.py || echo "::warning::Drive snapshot not used; building from the committed data.json"
+
       - name: Build page from Notion
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
